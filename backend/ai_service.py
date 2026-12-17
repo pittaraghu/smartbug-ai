@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -7,6 +8,7 @@ from groq import Groq
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
+logger = logging.getLogger(__name__)
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 _PLACEHOLDER_KEYS = {"your_groq_api_key_here", "your_groq_api_key"}
 
@@ -44,21 +46,30 @@ Stack trace:
 {stack_trace or "Not provided"}
 """
 
+    for model in ("openai/gpt-oss-20b", "openai/gpt-oss-120b"):
+        try:
+            completion = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {"role": "system", "content": "You are a careful software debugging assistant."},
+                    {"role": "user", "content": prompt},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.2,
+            )
+            break
+        except Exception as error:
+            logger.error("Groq call failed for model %s: %s", model, str(error))
+    else:
+        return _fallback_response(error_log, "the Groq analysis request failed")
+
     try:
-        completion = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
-            messages=[
-                {"role": "system", "content": "You are a careful software debugging assistant."},
-                {"role": "user", "content": prompt},
-            ],
-            response_format={"type": "json_object"},
-            temperature=0.2,
-        )
         content = completion.choices[0].message.content or "{}"
         analysis = json.loads(content)
         keys = ("explanation", "root_cause", "code_fix")
         if not all(isinstance(analysis.get(key), str) for key in keys):
             raise ValueError("The AI response did not contain all required string fields")
         return {key: analysis[key] for key in keys}
-    except Exception:
+    except Exception as error:
+        logger.error("Groq response processing failed: %s", str(error))
         return _fallback_response(error_log, "the Groq analysis request failed")

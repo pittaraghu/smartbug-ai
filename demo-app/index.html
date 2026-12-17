@@ -133,6 +133,29 @@
     .login h2 { margin-bottom: 5px; font: 500 23px Georgia, serif; }
     .login-copy { margin-bottom: 22px; color: var(--muted); font-size: 14px; }
 
+    .account-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      margin-bottom: 22px;
+      padding: 4px;
+      border-radius: 6px;
+      background: #edf3ee;
+    }
+
+    .account-tab {
+      min-height: 38px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .account-tab[aria-selected="true"] {
+      background: white;
+      color: var(--green-dark);
+      box-shadow: 0 1px 4px #172b2b1a;
+    }
+
     label { display: block; margin: 0 0 6px; font-size: 13px; font-weight: 700; }
     input {
       width: 100%;
@@ -164,7 +187,11 @@
 
     .checkout:hover { background: var(--green-dark); }
     .sign-in { width: 100%; background: #edf3ee; color: var(--green-dark); }
+    .register { width: 100%; background: var(--green); color: white; }
+    .register:hover { background: var(--green-dark); }
     .message { min-height: 24px; margin: 12px 0 0; color: #a53d2b; font-size: 14px; }
+    .account-message { color: var(--green-dark); }
+    .demo-note { margin: 14px 0 0; color: var(--muted); font-size: 12px; }
 
     @media (max-width: 700px) {
       header { padding: 18px 20px; }
@@ -206,24 +233,45 @@
       <section class="login" aria-labelledby="login-title">
         <p class="eyebrow">Your account</p>
         <h2 id="login-title">Welcome back</h2>
-        <p class="login-copy">Sign in to keep your orders in one place.</p>
-        <form id="login-form">
+        <p class="login-copy" id="login-copy">Sign in to keep your orders in one place.</p>
+
+        <div class="account-tabs" role="tablist" aria-label="Account access">
+          <button class="account-tab" id="signin-tab" type="button" role="tab"
+            aria-selected="true" aria-controls="login-form">Sign in</button>
+          <button class="account-tab" id="register-tab" type="button" role="tab"
+            aria-selected="false" aria-controls="register-form" tabindex="-1">Register / Create Account</button>
+        </div>
+
+        <form id="login-form" role="tabpanel" aria-labelledby="signin-tab">
           <label for="email">Email</label>
-          <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com">
+          <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
           <label for="password">Password</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Your password">
+          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="Your password" required>
           <button class="sign-in" type="submit">Sign in</button>
         </form>
+
+        <form id="register-form" role="tabpanel" aria-labelledby="register-tab" hidden>
+          <label for="register-name">Name</label>
+          <input id="register-name" name="name" type="text" autocomplete="name" placeholder="Your name" required>
+          <label for="register-email">Email</label>
+          <input id="register-email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+          <label for="register-password">Password</label>
+          <input id="register-password" name="password" type="password" autocomplete="new-password" placeholder="Create a password" required>
+          <button class="register" type="submit">Create account</button>
+        </form>
+
+        <p class="message account-message" id="account-message" role="status" aria-live="polite"></p>
+        <p class="demo-note">Demo account: demo@shopeasy.com / demo123</p>
       </section>
     </div>
   </main>
 
   <script>
     const checkoutMessage = document.querySelector("#checkout-message");
+    const cartTotal = 28;
 
     document.querySelector("#checkout-button").addEventListener("click", () => {
       try {
-        // Intentional demo bug: cartTotal is not defined, so checkout fails visibly.
         checkoutMessage.textContent = `Your total is $${cartTotal.toFixed(2)}`;
       } catch (error) {
         checkoutMessage.textContent = "Checkout could not be completed. Please try again.";
@@ -231,9 +279,88 @@
       }
     });
 
-    document.querySelector("#login-form").addEventListener("submit", (event) => {
+    const loginForm = document.querySelector("#login-form");
+    const registerForm = document.querySelector("#register-form");
+    const signInTab = document.querySelector("#signin-tab");
+    const registerTab = document.querySelector("#register-tab");
+    const loginTitle = document.querySelector("#login-title");
+    const loginCopy = document.querySelector("#login-copy");
+    const accountMessage = document.querySelector("#account-message");
+    const storageKey = "shopeasyUsers";
+    const defaultUser = {
+      name: "Demo User",
+      email: "demo@shopeasy.com",
+      password: "demo123"
+    };
+
+    function getUsers() {
+      const savedUsers = JSON.parse(localStorage.getItem(storageKey) || "[]");
+      return Array.isArray(savedUsers) ? savedUsers : [];
+    }
+
+    function saveUsers(users) {
+      localStorage.setItem(storageKey, JSON.stringify(users));
+    }
+
+    function showAccountMode(mode) {
+      const isSignIn = mode === "signin";
+      signInTab.setAttribute("aria-selected", String(isSignIn));
+      registerTab.setAttribute("aria-selected", String(!isSignIn));
+      signInTab.tabIndex = isSignIn ? 0 : -1;
+      registerTab.tabIndex = isSignIn ? -1 : 0;
+      loginForm.hidden = !isSignIn;
+      registerForm.hidden = isSignIn;
+      loginTitle.textContent = isSignIn ? "Welcome back" : "Create your account";
+      loginCopy.textContent = isSignIn
+        ? "Sign in to keep your orders in one place."
+        : "Register to save your account in this browser.";
+      accountMessage.textContent = "";
+    }
+
+    signInTab.addEventListener("click", () => showAccountMode("signin"));
+    registerTab.addEventListener("click", () => showAccountMode("register"));
+
+    loginForm.addEventListener("submit", (event) => {
       event.preventDefault();
+
+      const email = loginForm.elements.email.value.trim().toLowerCase();
+      const password = loginForm.elements.password.value;
+      const user = getUsers().find((savedUser) =>
+        savedUser.email === email && savedUser.password === password
+      );
+
+      if (user) {
+        accountMessage.textContent = `Welcome back, ${user.name}!`;
+      } else {
+        accountMessage.textContent = "Email or password is incorrect.";
+      }
     });
+
+    registerForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+
+      const name = registerForm.elements.name.value.trim();
+      const email = registerForm.elements.email.value.trim().toLowerCase();
+      const password = registerForm.elements.password.value;
+      const users = getUsers();
+
+      if (users.some((savedUser) => savedUser.email === email)) {
+        accountMessage.textContent = "An account with that email already exists.";
+        return;
+      }
+
+      saveUsers([...users, { name, email, password }]);
+      registerForm.reset();
+      showAccountMode("signin");
+      accountMessage.textContent = "Account created. You can now sign in.";
+      loginForm.elements.email.value = email;
+      loginForm.elements.password.focus();
+    });
+
+    const users = getUsers();
+    if (!users.some((user) => user.email === defaultUser.email)) {
+      saveUsers([...users, defaultUser]);
+    }
   </script>
 </body>
 </html>
