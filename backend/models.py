@@ -12,6 +12,7 @@ class Project(Base):
     name = Column(String, nullable=False)
     target_url = Column(String, nullable=False)
     github_repo = Column(String, nullable=True)
+    local_file_path = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 

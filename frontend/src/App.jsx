@@ -35,7 +35,12 @@ function App() {
   const [running, setRunning] = useState(false)
   const [action, setAction] = useState('')
   const [showForm, setShowForm] = useState(false)
-  const [form, setForm] = useState({ name: '', target_url: '', github_repo: '' })
+  const [form, setForm] = useState({
+    name: '',
+    target_url: '',
+    github_repo: '',
+    local_file_path: '',
+  })
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [copied, setCopied] = useState(false)
@@ -102,11 +107,12 @@ function App() {
         body: JSON.stringify({
           ...form,
           github_repo: form.github_repo.trim() || null,
+          local_file_path: form.local_file_path.trim() || null,
         }),
       })
       setProjects((current) => [...current, created])
       setProjectId(created.id)
-      setForm({ name: '', target_url: '', github_repo: '' })
+      setForm({ name: '', target_url: '', github_repo: '', local_file_path: '' })
       setShowForm(false)
       setNotice('Project added to your workspace.')
     } catch (requestError) {
@@ -157,6 +163,20 @@ function App() {
       await api(`/bugs/${bug.id}/create-pr`, { method: 'POST' })
       await loadBugs()
       setNotice('Pull request created.')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setAction('')
+    }
+  }
+
+  async function applyFix() {
+    if (!bug) return
+    setAction('fix')
+    setError('')
+    try {
+      await api(`/bugs/${bug.id}/apply-fix`, { method: 'POST' })
+      setNotice('AI fix applied! Now click Verify / Retest Bug.')
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -252,14 +272,14 @@ function App() {
                   </section>
                   <section className="detail-section"><div className="section-title"><span className="section-icon error-icon"><TerminalSquare size={14} /></span><h3>Runtime details</h3></div><div className="log-block"><div className="log-label"><AlertTriangle size={12} /> ERROR LOG</div><pre>{bug.error_log || 'No error log was recorded.'}</pre>{bug.stack_trace && <><div className="log-label stack-label"><FileCode2 size={12} /> STACK TRACE</div><pre>{bug.stack_trace}</pre></>}</div></section>
                 </div>
-                <footer className="detail-actions">{bug.pr_url ? <a className="pr-link" href={bug.pr_url} target="_blank" rel="noreferrer"><CheckCircle2 size={15} /> View PR on GitHub ↗</a> : <button className="secondary-action" disabled={action === 'pr'} onClick={createPr}>{action === 'pr' ? <Spinner /> : <FolderGit2 size={15} />}Create GitHub PR</button>}<button className="primary-action" disabled={action === 'retest'} onClick={retestBug}>{action === 'retest' ? <Spinner /> : <RefreshCw size={15} />}Verify / Retest Bug</button></footer>
+                <footer className="detail-actions">{bug.pr_url ? <a className="pr-link" href={bug.pr_url} target="_blank" rel="noreferrer"><CheckCircle2 size={15} /> View PR on GitHub ↗</a> : <button className="secondary-action" disabled={action === 'pr'} onClick={createPr}>{action === 'pr' ? <Spinner /> : <FolderGit2 size={15} />}Create GitHub PR</button>}<button className="secondary-action" disabled={action === 'fix'} onClick={applyFix}>{action === 'fix' ? <Spinner /> : <Zap size={15} />}{action === 'fix' ? 'Applying fix...' : 'Apply AI Fix'}</button><button className="primary-action" disabled={action === 'retest'} onClick={retestBug}>{action === 'retest' ? <Spinner /> : <RefreshCw size={15} />}Verify / Retest Bug</button></footer>
               </> : <Empty icon={Bug} title={bugs.length ? 'Select a bug to inspect' : 'Your issue details will appear here'} text={bugs.length ? 'Choose an issue to see its screenshot and analysis.' : 'Run the browser test to begin monitoring this project.'} />}</div>
             </section>
           </> : <section className="welcome-panel"><div className="welcome-mark"><Bug size={25} /></div><p className="project-kicker">SMARTBUG AI WORKSPACE</p><h1>{loadingProjects ? 'Connecting to your workspace…' : 'Start with a project'}</h1><p>Connect a target URL and let Playwright surface bugs, screenshots, and AI-powered fixes.</p>{!loadingProjects && <button className="run-button" onClick={() => setShowForm(true)}><Plus size={16} /> Add your first project</button>}</section>}
         </div>
       </main>
 
-      {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false) }}><section className="project-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className="modal-header"><div><span>WORKSPACE SETUP</span><h2 id="modal-title">Add a project</h2></div><button className="icon-button" aria-label="Close dialog" onClick={() => setShowForm(false)}><X size={17} /></button></div><form onSubmit={createProject}><label htmlFor="project-name">Project name</label><input id="project-name" required autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. ShopEasy" /><label htmlFor="target-url">Target URL</label><input id="target-url" required type="url" value={form.target_url} onChange={(event) => setForm({ ...form, target_url: event.target.value })} placeholder="http://127.0.0.1:5173" /><label htmlFor="github-repo">GitHub repository <small>OPTIONAL</small></label><input id="github-repo" value={form.github_repo} onChange={(event) => setForm({ ...form, github_repo: event.target.value })} placeholder="owner/repository" /><div className="modal-actions"><button className="cancel-button" type="button" onClick={() => setShowForm(false)}>Cancel</button><button className="run-button" type="submit" disabled={action === 'project'}>{action === 'project' ? <Spinner /> : <Plus size={15} />}Create project</button></div></form></section></div>}
+      {showForm && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowForm(false) }}><section className="project-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className="modal-header"><div><span>WORKSPACE SETUP</span><h2 id="modal-title">Add a project</h2></div><button className="icon-button" aria-label="Close dialog" onClick={() => setShowForm(false)}><X size={17} /></button></div><form onSubmit={createProject}><label htmlFor="project-name">Project name</label><input id="project-name" required autoFocus value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. ShopEasy" /><label htmlFor="target-url">Target URL</label><input id="target-url" required type="url" value={form.target_url} onChange={(event) => setForm({ ...form, target_url: event.target.value })} placeholder="http://127.0.0.1:5173" /><label htmlFor="github-repo">GitHub repository <small>OPTIONAL</small></label><input id="github-repo" value={form.github_repo} onChange={(event) => setForm({ ...form, github_repo: event.target.value })} placeholder="owner/repository" /><label htmlFor="local-file-path">Local File Path <small>OPTIONAL, FOR AUTO-FIX</small></label><input id="local-file-path" value={form.local_file_path} onChange={(event) => setForm({ ...form, local_file_path: event.target.value })} placeholder="C:\Users\...\index.html" /><div className="modal-actions"><button className="cancel-button" type="button" onClick={() => setShowForm(false)}>Cancel</button><button className="run-button" type="submit" disabled={action === 'project'}>{action === 'project' ? <Spinner /> : <Plus size={15} />}Create project</button></div></form></section></div>}
     </div>
   )
 }

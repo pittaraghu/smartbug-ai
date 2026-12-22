@@ -73,3 +73,42 @@ Stack trace:
     except Exception as error:
         logger.error("Groq response processing failed: %s", str(error))
         return _fallback_response(error_log, "the Groq analysis request failed")
+
+
+def generate_fixed_html(file_content: str, error_message: str, suggested_fix: str) -> str:
+    if client is None:
+        raise RuntimeError("GROQ_API_KEY is missing or is still a placeholder")
+
+    prompt = f"""Return ONLY the complete fixed HTML file.
+Do not include markdown fences or any explanation.
+Preserve the existing page structure and behavior unless the fix requires a change.
+
+Browser error:
+{error_message or "No browser error details were captured."}
+
+AI suggested fix:
+{suggested_fix or "No suggested fix was provided."}
+
+Current HTML file:
+{file_content}
+"""
+
+    try:
+        completion = client.chat.completions.create(
+            model="openai/gpt-oss-20b",
+            messages=[
+                {
+                    "role": "system",
+                    "content": "You patch HTML files. Return only the complete HTML document.",
+                },
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.2,
+        )
+        fixed_html = completion.choices[0].message.content
+        if not isinstance(fixed_html, str) or not fixed_html.strip():
+            raise ValueError("Groq returned an empty HTML response")
+        return fixed_html.strip()
+    except Exception as error:
+        logger.error("Groq HTML fix request failed: %s", str(error))
+        raise RuntimeError("The Groq HTML fix request failed") from error

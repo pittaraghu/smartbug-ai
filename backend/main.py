@@ -1,27 +1,61 @@
 import asyncio
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 import models
 from database import Base, engine, get_db
 from schemas import BugCreate, BugRead, BugStatusUpdate, ProjectCreate, ProjectRead
 from tester import run_automated_test
-from ai_service import analyze_bug_with_ai
+from ai_service import analyze_bug_with_ai, generate_fixed_html
 from github_service import create_fix_pr
 
 SCREENSHOTS_DIR = Path(__file__).resolve().parent / "screenshots"
 SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+HOTEL_DEMO_HTML = Path(r"C:\Users\raghu\OneDrive\Desktop\hotel demo\index.html")
+CINEBOOK_DEMO_HTML = Path(r"C:\Users\raghu\OneDrive\Desktop\cinebook-demo\index.html")
+
+
+def _get_local_html_path(target_url: str) -> Path:
+    try:
+        port = urlsplit(target_url).port
+    except ValueError as error:
+        raise ValueError("The target URL has an invalid port.") from error
+
+    if port in {8001, 8765}:
+        return REPOSITORY_ROOT / "demo-app" / "index.html"
+    if port == 8002:
+        return HOTEL_DEMO_HTML
+    if port == 8003:
+        return CINEBOOK_DEMO_HTML
+    raise ValueError("The target URL port does not map to a supported local HTML file.")
+
+
+def _ensure_project_local_file_path_column() -> None:
+    if engine.dialect.name != "sqlite":
+        return
+
+    columns = {column["name"] for column in inspect(engine).get_columns("projects")}
+    if "local_file_path" not in columns:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE projects ADD COLUMN local_file_path VARCHAR"
+            ))
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     Base.metadata.create_all(bind=engine)
+    _ensure_project_local_file_path_column()
     yield
 
 
@@ -172,6 +206,61 @@ async def create_bug_fix_pr(bug_id: int, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(bug)
     return {"pr_url": pr_url}
+
+
+@app.post("/bugs/{bug_id}/apply-fix")
+async def apply_ai_fix(bug_id: int, db: Session = Depends(get_db)):
+    bug = db.query(models.Bug).filter(models.Bug.id == bug_id).first()
+    if bug is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Bug not found")
+
+    project = db.query(models.Project).filter(models.Project.id == bug.project_id).first()
+    if project is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+
+    try:
+        html_path = (
+            Path(project.local_file_path)
+            if project.local_file_path
+            else _get_local_html_path(project.target_url)
+        )
+        file_content = html_path.read_text(encoding="utf-8")
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+    except OSError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Local HTML file could not be read: {html_path}",
+        ) from error
+
+    try:
+        fixed_html = await asyncio.to_thread(
+            generate_fixed_html,
+            file_content,
+            bug.error_log or bug.title,
+            bug.ai_code_fix or "",
+        )
+    except RuntimeError as error:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
+
+    if not re.search(r"<!doctype\s+html|<html\b", fixed_html, re.IGNORECASE):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="AI response was not a complete HTML document.",
+        )
+
+    try:
+        html_path.write_text(fixed_html, encoding="utf-8")
+    except OSError as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Local HTML file could not be written: {html_path}",
+        ) from error
+
+    return {
+        "status": "applied",
+        "message": "AI fix applied to local file. Click Retest to verify.",
+    }
 
 
 @app.patch("/bugs/{bug_id}/status", response_model=BugRead)

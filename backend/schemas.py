@@ -7,6 +7,7 @@ class ProjectCreate(BaseModel):
     name: str
     target_url: str
     github_repo: str | None = None
+    local_file_path: str | None = None
 
 
 class ProjectRead(ProjectCreate):
